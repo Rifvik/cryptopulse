@@ -1,0 +1,535 @@
+﻿<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="CryptoPulse - Real-time crypto prices via Binance WebSocket." />
+  <title>CryptoPulse - Real-Time Crypto</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          fontFamily: { sans: ["Inter","sans-serif"], mono: ["JetBrains Mono","monospace"] },
+          keyframes: {
+            pulse2:  { "0%,100%": { opacity:"1" }, "50%": { opacity:".3" } },
+            slideUp: { from:{ transform:"translateY(18px)", opacity:"0" }, to:{ transform:"translateY(0)", opacity:"1" } },
+          },
+          animation: {
+            pulse2:  "pulse2 1.6s ease-in-out infinite",
+            slideUp: "slideUp .45s cubic-bezier(.16,1,.3,1) both",
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      background: #080b12;
+      background-image:
+        radial-gradient(ellipse 80% 55% at 15% -5%, rgba(99,102,241,.13) 0%, transparent 65%),
+        radial-gradient(ellipse 60% 50% at 88% 108%, rgba(139,92,246,.10) 0%, transparent 60%);
+      min-height: 100vh;
+    }
+    .glass-card {
+      background: rgba(13,16,26,.82);
+      border: 1px solid rgba(255,255,255,.07);
+      backdrop-filter: blur(14px);
+      transition: transform .28s cubic-bezier(.16,1,.3,1), box-shadow .28s ease, border-color .28s ease;
+      will-change: transform;
+    }
+    .glass-card:hover {
+      transform: translateY(-5px) scale(1.013);
+      box-shadow: 0 24px 64px rgba(0,0,0,.5), 0 0 0 1px rgba(99,102,241,.28);
+      border-color: rgba(99,102,241,.38);
+    }
+    .skeleton {
+      background: linear-gradient(90deg, rgba(255,255,255,.04) 25%, rgba(255,255,255,.10) 50%, rgba(255,255,255,.04) 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.6s infinite;
+      border-radius: 6px;
+    }
+    @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+    @keyframes flashUp   { 0%,100% { color:inherit; background:transparent; } 35% { color:#4ade80; background:rgba(34,197,94,.16); } }
+    @keyframes flashDown { 0%,100% { color:inherit; background:transparent; } 35% { color:#f87171; background:rgba(239,68,68,.14); } }
+    .flash-up   { animation: flashUp   .65s ease both; border-radius: 4px; padding: 0 2px; }
+    .flash-down { animation: flashDown .65s ease both; border-radius: 4px; padding: 0 2px; }
+    @keyframes tickBlink { 0%,100% { background:rgba(255,255,255,.12); } 40% { background:#22c55e; box-shadow:0 0 8px rgba(34,197,94,.9); } }
+    .tick-active { animation: tickBlink .5s ease; }
+    .badge-green { box-shadow: 0 0 10px rgba(34,197,94,.22); }
+    .badge-red   { box-shadow: 0 0 10px rgba(239,68,68,.18); }
+    .ticker-wrapper { overflow: hidden; border-bottom: 1px solid rgba(255,255,255,.05); position: relative; }
+    .ticker-wrapper::before, .ticker-wrapper::after {
+      content: ""; position: absolute; top: 0; bottom: 0; width: 60px; z-index: 5; pointer-events: none;
+    }
+    .ticker-wrapper::before { left:  0; background: linear-gradient(to right,  #080b12, transparent); }
+    .ticker-wrapper::after  { right: 0; background: linear-gradient(to left, #080b12, transparent); }
+    .ticker-track { display: flex; gap: 10px; align-items: center; width: max-content; animation: tickerScroll 50s linear infinite; }
+    .ticker-track:hover { animation-play-state: paused; }
+    @keyframes tickerScroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+    .live-dot { animation: livePulse 2s ease infinite; }
+    @keyframes livePulse { 0%,100% { box-shadow:0 0 0 0 rgba(34,197,94,.8); } 60% { box-shadow:0 0 0 7px rgba(34,197,94,.0); } }
+    .search-wrap { position: relative; }
+    .search-input {
+      width: 220px; padding: 9px 14px 9px 38px;
+      background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.10);
+      border-radius: 12px; color: #e2e8f0; font-family: inherit; font-size: 14px;
+      outline: none; transition: border-color .2s, box-shadow .2s, width .3s ease;
+    }
+    .search-input:focus { border-color: rgba(99,102,241,.55); box-shadow: 0 0 0 3px rgba(99,102,241,.13); width: 290px; }
+    .search-input::placeholder { color: #475569; }
+    .search-icon { position:absolute; left:12px; top:50%; transform:translateY(-50%); color:#475569; pointer-events:none; }
+    .dropdown-panel {
+      position: absolute; right: 0; top: calc(100% + 8px);
+      background: rgba(11,14,23,.97); border: 1px solid rgba(255,255,255,.1);
+      backdrop-filter: blur(24px); border-radius: 14px;
+      box-shadow: 0 32px 80px rgba(0,0,0,.7);
+      min-width: 300px; z-index: 100; overflow: hidden;
+    }
+    .dropdown-item { transition: background .15s; }
+    .dropdown-item:hover { background: rgba(255,255,255,.06); }
+    .remove-btn { line-height: 1; cursor: pointer; }
+    header { background: rgba(8,11,18,.90); backdrop-filter: blur(20px); }
+    .spark-path { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.09); border-radius:3px; }
+    @keyframes toastIn  { from { transform:translateX(110%); opacity:0; } to { transform:translateX(0); opacity:1; } }
+    @keyframes toastOut { from { transform:translateX(0); opacity:1; } to { transform:translateX(110%); opacity:0; } }
+    .animate-toastIn { animation: toastIn .4s cubic-bezier(.16,1,.3,1) both; }
+  </style>
+</head>
+<body class="font-sans text-slate-100 antialiased">
+  <div id="toastContainer" class="fixed top-5 right-5 z-[200] flex flex-col gap-3 pointer-events-none max-w-xs w-full"></div>
+  <header class="sticky top-0 z-50 border-b border-white/[.055]">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex items-center gap-3 sm:gap-4">
+      <div class="flex items-center gap-2.5 flex-shrink-0">
+        <div class="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0"
+             style="background:linear-gradient(135deg,#6366f1,#8b5cf6);box-shadow:0 4px 18px rgba(99,102,241,.4);">
+          <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/>
+          </svg>
+        </div>
+        <div class="hidden sm:block">
+          <h1 class="text-base font-bold" style="background:linear-gradient(90deg,#818cf8,#c084fc);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">CryptoPulse</h1>
+          <p class="text-[10px] text-slate-600 leading-none mt-0.5">Binance WebSocket</p>
+        </div>
+      </div>
+      <div id="wsStatus" class="flex items-center gap-2 px-2.5 py-1.5 rounded-full border text-xs font-semibold border-yellow-500/30 bg-yellow-500/10 text-yellow-400 flex-shrink-0">
+        <span class="w-2 h-2 rounded-full bg-yellow-400 flex-shrink-0"></span>
+        <span class="hidden sm:inline">Connecting</span>
+      </div>
+      <div class="flex flex-col items-center flex-shrink-0">
+        <span id="tpsEl" class="font-mono text-sm font-bold text-indigo-300">0/s</span>
+        <span class="text-[9px] text-slate-600 uppercase tracking-wider">ticks</span>
+      </div>
+      <div class="flex-1"></div>
+      <div class="search-wrap">
+        <svg class="search-icon w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0"/>
+        </svg>
+        <input id="searchInput" class="search-input" type="search" autocomplete="off"
+               placeholder="Search coin (BNB, MATIC…)" aria-label="Search cryptocurrency" />
+        <div id="searchDropdown" class="dropdown-panel hidden">
+          <div id="dropdownContent" class="py-2 px-1 max-h-80 overflow-y-auto"></div>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div class="ticker-wrapper py-2.5" style="background:rgba(8,11,18,.6);">
+    <div id="tickerTrack" class="ticker-track px-4 py-0.5"></div>
+  </div>
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+    <div class="mb-7 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-500">
+      <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>Binance Real-Time</span>
+      <span id="summaryCoins" class="text-slate-400 font-medium">— assets</span>
+      <span id="summaryBest"  class="text-emerald-400 font-semibold"></span>
+      <span id="summaryWorst" class="text-red-400 font-semibold"></span>
+      <span class="ml-auto text-slate-600 hidden sm:block">Hover ticker strip to pause · × to remove coin</span>
+    </div>
+    <div id="grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"></div>
+  </main>
+  <footer class="mt-14 pb-8 text-center text-xs text-slate-700">
+    Real-time data by <a href="https://www.binance.com" target="_blank" rel="noopener" class="text-indigo-500 hover:text-indigo-400 underline underline-offset-2 transition-colors">Binance</a>
+    &nbsp;·&nbsp; No API key required &nbsp;·&nbsp; WebSocket streaming
+  </footer>
+  <script>
+  (function() {
+    "use strict";
+    var WS_URL = "wss://stream.binance.com:9443/ws";
+    var REST   = "https://api.binance.com/api/v3";
+    var TSUFX  = "@ticker";
+
+    var DEFAULT_SYMS = ["BTCUSDT","ETHUSDT","SOLUSDT","ADAUSDT","XRPUSDT","DOTUSDT","DOGEUSDT","LINKUSDT","AVAXUSDT","UNIUSDT"];
+
+    var META = {
+      BTCUSDT:{name:"Bitcoin",ticker:"BTC",color:"#f7931a",emoji:"&#8383;"},
+      ETHUSDT:{name:"Ethereum",ticker:"ETH",color:"#627eea",emoji:"&#926;"},
+      SOLUSDT:{name:"Solana",ticker:"SOL",color:"#9945ff",emoji:"&#9676;"},
+      ADAUSDT:{name:"Cardano",ticker:"ADA",color:"#0052ff",emoji:"&#8371;"},
+      XRPUSDT:{name:"XRP",ticker:"XRP",color:"#00aae4",emoji:"&#10005;"},
+      DOTUSDT:{name:"Polkadot",ticker:"DOT",color:"#e6007a",emoji:"&#9679;"},
+      DOGEUSDT:{name:"Dogecoin",ticker:"DOGE",color:"#c2a633",emoji:"&#208;"},
+      LINKUSDT:{name:"Chainlink",ticker:"LINK",color:"#2a5ada",emoji:"&#11041;"},
+      AVAXUSDT:{name:"Avalanche",ticker:"AVAX",color:"#e84142",emoji:"&#9650;"},
+      UNIUSDT:{name:"Uniswap",ticker:"UNI",color:"#ff007a",emoji:"&#129412;"},
+      BNBUSDT:{name:"BNB",ticker:"BNB",color:"#f0b90b",emoji:"&#9672;"},
+      MATICUSDT:{name:"Polygon",ticker:"MATIC",color:"#8247e5",emoji:"&#11039;"},
+      LTCUSDT:{name:"Litecoin",ticker:"LTC",color:"#bfbbbb",emoji:"&#321;"},
+      ATOMUSDT:{name:"Cosmos",ticker:"ATOM",color:"#6f4cda",emoji:"&#9883;"},
+      NEARUSDT:{name:"NEAR Protocol",ticker:"NEAR",color:"#00c08b",emoji:"N"},
+      SHIBUSDT:{name:"Shiba Inu",ticker:"SHIB",color:"#e01c2a",emoji:"&#128021;"},
+      APTUSDT:{name:"Aptos",ticker:"APT",color:"#60a5fa",emoji:"&#9670;"},
+      ARBUSDT:{name:"Arbitrum",ticker:"ARB",color:"#12aaff",emoji:"&#9673;"},
+      OPUSDT:{name:"Optimism",ticker:"OP",color:"#ff0420",emoji:"O"},
+      SUIUSDT:{name:"Sui",ticker:"SUI",color:"#4da2ff",emoji:"&#128167;"},
+      TRXUSDT:{name:"TRON",ticker:"TRX",color:"#ff060a",emoji:"T"},
+      FTMUSDT:{name:"Fantom",ticker:"FTM",color:"#1969ff",emoji:"&#9923;"},
+      ALGOUSDT:{name:"Algorand",ticker:"ALGO",color:"#000000",emoji:"A"},
+      VETUSDT:{name:"VeChain",ticker:"VET",color:"#15bdff",emoji:"V"},
+      ICPUSDT:{name:"Internet Computer",ticker:"ICP",color:"#fa6e21",emoji:"&#9854;"}
+    };
+
+    function getMeta(s) {
+      return META[s] || { name:s.replace("USDT",""), ticker:s.replace("USDT",""), color:"#6366f1", emoji:"&#9670;" };
+    }
+
+    var ws=null, wsStatus="disconnected", reconnectAttempts=0, reconnectTimeout=null;
+    var allPairs=null, searchTimer=null, tickCount=0, coinData={};
+
+    function loadWatched() {
+      try { var s=localStorage.getItem("cp_v3"); if(s) return new Set(JSON.parse(s)); } catch(e){}
+      return new Set(DEFAULT_SYMS);
+    }
+    function saveWatched() { try { localStorage.setItem("cp_v3",JSON.stringify([...watched])); } catch(e){} }
+    var watched = loadWatched();
+
+    function fmtPrice(v) {
+      if (isNaN(v)||v===0) return "--";
+      if (v>=1000) return "$"+v.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+      if (v>=1)    return "$"+v.toFixed(4);
+      if (v>=0.01) return "$"+v.toFixed(5);
+      return "$"+v.toFixed(8);
+    }
+    function fmtPct(v) { var n=parseFloat(v); return (n>=0?"+":"")+n.toFixed(2)+"%"; }
+    function fmtVol(v) {
+      if (!v||isNaN(v)) return "--";
+      if (v>=1e9) return "$"+(v/1e9).toFixed(2)+"B";
+      if (v>=1e6) return "$"+(v/1e6).toFixed(1)+"M";
+      if (v>=1e3) return "$"+(v/1e3).toFixed(0)+"K";
+      return "$"+v.toFixed(0);
+    }
+
+    function showToast(msg,type) {
+      var tc=document.getElementById("toastContainer");
+      var err=type==="error";
+      var el=document.createElement("div");
+      el.className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl border text-sm font-medium shadow-2xl animate-toastIn "+(err?"bg-red-950/90 border-red-500/30 text-red-300":"bg-emerald-950/90 border-emerald-500/30 text-emerald-300");
+      el.textContent=(err?"Warning: ":"Done: ")+msg;
+      tc.appendChild(el);
+      setTimeout(function(){el.style.animation="toastOut .35s ease-in both";setTimeout(function(){el.remove();},400);},3500);
+    }
+
+    function buildSparkline(prices,isPos) {
+      var W=150,H=44,PAD=4;
+      var color=isPos?"#22c55e":"#ef4444";
+      if (!prices||prices.length<2) {
+        return "<svg viewBox='0 0 "+W+" "+H+"' class='w-full h-11' preserveAspectRatio='none'><line x1='0' y1='"+(H/2)+"' x2='"+W+"' y2='"+(H/2)+"' stroke='"+color+"' stroke-width='1.5' stroke-dasharray='4 3' opacity='.2'/></svg>";
+      }
+      var mn=Math.min.apply(null,prices),mx=Math.max.apply(null,prices);
+      var range=mx-mn||mn*0.001||1;
+      var pts=prices.map(function(v,i){
+        return [PAD+(i/(prices.length-1))*(W-2*PAD), H-PAD-((v-mn)/range)*(H-2*PAD)];
+      });
+      var pathD="M "+pts.map(function(p){return p[0]+" "+p[1];}).join(" L ");
+      var areaD=pathD+" L "+pts[pts.length-1][0]+" "+H+" L "+pts[0][0]+" "+H+" Z";
+      var uid="g"+Math.random().toString(36).slice(2,7);
+      var lx=pts[pts.length-1][0],ly=pts[pts.length-1][1];
+      return "<svg viewBox='0 0 "+W+" "+H+"' class='w-full h-11' preserveAspectRatio='none'>"+
+        "<defs><linearGradient id='"+uid+"' x1='0' y1='0' x2='0' y2='1'>"+
+        "<stop offset='0%' stop-color='"+color+"' stop-opacity='0.32'/>"+
+        "<stop offset='100%' stop-color='"+color+"' stop-opacity='0'/></linearGradient></defs>"+
+        "<path d='"+areaD+"' fill='url(#"+uid+")'/>"+
+        "<path d='"+pathD+"' fill='none' stroke='"+color+"' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>"+
+        "<circle cx='"+lx+"' cy='"+ly+"' r='3' fill='"+color+"' opacity='.95'/></svg>";
+    }
+
+    function connect() {
+      if (ws) { try{ws.onclose=null;ws.close();}catch(e){} }
+      wsStatus="connecting"; setStatusUI();
+      ws=new WebSocket(WS_URL);
+      ws.onopen=function(){
+        wsStatus="connected"; reconnectAttempts=0; setStatusUI();
+        var params=[...watched].map(function(s){return s.toLowerCase()+TSUFX;});
+        ws.send(JSON.stringify({method:"SUBSCRIBE",params:params,id:1}));
+      };
+      ws.onmessage=function(e){
+        try{var d=JSON.parse(e.data);if(d.e==="24hrTicker"){tickCount++;processTick(d);}}catch(err){}
+      };
+      ws.onclose=function(){
+        wsStatus="disconnected"; setStatusUI();
+        var delay=Math.min(1000*Math.pow(2,reconnectAttempts),30000);
+        reconnectAttempts++;
+        reconnectTimeout=setTimeout(connect,delay);
+      };
+      ws.onerror=function(){try{ws.close();}catch(e){}};
+    }
+
+    function wsSend(obj){if(ws&&ws.readyState===1)ws.send(JSON.stringify(obj));}
+    function subscribeSym(s){wsSend({method:"SUBSCRIBE",params:[s.toLowerCase()+TSUFX],id:Date.now()});}
+    function unsubscribeSym(s){wsSend({method:"UNSUBSCRIBE",params:[s.toLowerCase()+TSUFX],id:Date.now()});}
+
+    function processTick(data) {
+      var sym=data.s;
+      if (!watched.has(sym)) return;
+      var price=parseFloat(data.c),change=parseFloat(data.P);
+      var high=parseFloat(data.h),low=parseFloat(data.l),vol=parseFloat(data.q);
+      var prev=coinData[sym];
+      var dir=0;
+      if (prev&&prev.price!==price) dir=price>prev.price?1:-1;
+      var hist=(prev&&prev.history)?prev.history.slice():[];
+      var lastH=hist.length?hist[hist.length-1]:null;
+      if (!lastH||Math.abs(price-lastH)/lastH>0.00008){hist.push(price);if(hist.length>32)hist.shift();}
+      coinData[sym]={price:price,change:change,high:high,low:low,vol:vol,history:hist,direction:dir};
+      updateCardInPlace(sym,dir);
+      updateTickerItem(sym);
+      updateSummaryBar();
+      var skel=document.getElementById("skel-"+sym);
+      if (skel) upgradeCard(sym,skel);
+    }
+
+    function updateCardInPlace(sym,dir) {
+      var card=document.getElementById("card-"+sym);
+      if (!card) return;
+      var d=coinData[sym],isP=d.change>=0;
+      var priceEl=card.querySelector("[data-price]");
+      if (priceEl){
+        priceEl.textContent=fmtPrice(d.price);
+        if(dir!==0){priceEl.classList.remove("flash-up","flash-down");void priceEl.offsetWidth;priceEl.classList.add(dir>0?"flash-up":"flash-down");}
+      }
+      var arrowEl=card.querySelector("[data-arrow]");
+      if(arrowEl){arrowEl.textContent=dir>0?"▲":dir<0?"▼":" ";arrowEl.style.color=dir>0?"#22c55e":dir<0?"#ef4444":"transparent";}
+      var badgeEl=card.querySelector("[data-badge]");
+      if(badgeEl){
+        badgeEl.textContent=fmtPct(d.change);
+        badgeEl.className="px-2 py-0.5 rounded-full text-xs font-bold tabular-nums transition-all duration-500 "+(isP?"badge-green bg-emerald-500/15 text-emerald-400 border border-emerald-500/25":"badge-red bg-red-500/15 text-red-400 border border-red-500/25");
+      }
+      var hEl=card.querySelector("[data-high]");if(hEl)hEl.textContent=fmtPrice(d.high);
+      var lEl=card.querySelector("[data-low]"); if(lEl)lEl.textContent=fmtPrice(d.low);
+      var vEl=card.querySelector("[data-vol]"); if(vEl)vEl.textContent=fmtVol(d.vol);
+      if(dir!==0){var spEl=card.querySelector("[data-spark]");if(spEl)spEl.innerHTML=buildSparkline(d.history,isP);}
+      var dotEl=card.querySelector("[data-tick]");
+      if(dotEl&&dir!==0){dotEl.classList.remove("tick-active");void dotEl.offsetWidth;dotEl.classList.add("tick-active");}
+    }
+
+    function buildCard(sym) {
+      var meta=getMeta(sym),d=coinData[sym],isP=d?d.change>=0:true;
+      var card=document.createElement("div");
+      card.id="card-"+sym;
+      card.className="glass-card rounded-2xl p-5 flex flex-col gap-3 animate-slideUp group";
+      card.setAttribute("role","article");
+      var badgeCls=isP?"badge-green bg-emerald-500/15 text-emerald-400 border border-emerald-500/25":"badge-red bg-red-500/15 text-red-400 border border-red-500/25";
+      card.innerHTML=
+        "<div class='flex items-center gap-3'>"+
+          "<div class='w-10 h-10 rounded-full flex items-center justify-center text-xl flex-shrink-0' style='background:linear-gradient(135deg,"+meta.color+"28,"+meta.color+"08);color:"+meta.color+";border:1.5px solid "+meta.color+"35;box-shadow:0 0 0 2px rgba(255,255,255,.05),0 4px 14px rgba(0,0,0,.4);'>"+
+            "<span style='filter:drop-shadow(0 0 5px "+meta.color+"88)'>"+meta.emoji+"</span>"+
+          "</div>"+
+          "<div class='flex flex-col min-w-0 flex-1'>"+
+            "<span class='text-sm font-semibold text-slate-100 leading-tight truncate'>"+meta.name+"</span>"+
+            "<span class='text-[11px] font-mono text-slate-500'>"+meta.ticker+"/USDT</span>"+
+          "</div>"+
+          "<div class='flex items-center gap-1.5 flex-shrink-0'>"+
+            "<span data-tick class='w-1.5 h-1.5 rounded-full bg-slate-700 flex-shrink-0'></span>"+
+            "<span data-badge class='px-2 py-0.5 rounded-full text-xs font-bold tabular-nums "+badgeCls+"'>"+(d?fmtPct(d.change):"--")+"</span>"+
+            "<button class='remove-btn ml-0.5 w-5 h-5 rounded-full flex items-center justify-center text-slate-600 hover:text-red-400 hover:bg-red-500/10 transition-all text-xs opacity-0 group-hover:opacity-100 focus:opacity-100' onclick='window.removeCoin(\""+sym+"\")' aria-label='Remove "+meta.ticker+"'>&times;</button>"+
+          "</div>"+
+        "</div>"+
+        "<div class='flex items-baseline gap-2'>"+
+          "<span data-price class='font-mono text-2xl font-bold text-slate-50 tabular-nums leading-none'>"+(d?fmtPrice(d.price):"--")+"</span>"+
+          "<span data-arrow class='text-xs font-bold' style='color:transparent'> </span>"+
+        "</div>"+
+        "<div class='grid grid-cols-3 gap-x-2 gap-y-0.5 text-[11px]'>"+
+          "<div><div class='text-slate-600'>24h High</div><div data-high class='font-mono text-slate-400 tabular-nums'>"+(d?fmtPrice(d.high):"--")+"</div></div>"+
+          "<div><div class='text-slate-600'>24h Low</div><div data-low class='font-mono text-slate-400 tabular-nums'>"+(d?fmtPrice(d.low):"--")+"</div></div>"+
+          "<div><div class='text-slate-600'>Volume</div><div data-vol class='font-mono text-slate-400 tabular-nums'>"+(d?fmtVol(d.vol):"--")+"</div></div>"+
+        "</div>"+
+        "<div data-spark class='mt-0.5 opacity-75'>"+buildSparkline(d?d.history:[],isP)+"</div>";
+      return card;
+    }
+
+    function buildSkeleton(sym) {
+      var el=document.createElement("div");
+      el.id="skel-"+sym;
+      el.className="glass-card rounded-2xl p-5 flex flex-col gap-3 animate-pulse2";
+      el.innerHTML="<div class='flex items-center gap-3'><div class='skeleton w-10 h-10 rounded-full'></div><div class='flex flex-col gap-1.5 flex-1'><div class='skeleton h-4 w-24'></div><div class='skeleton h-3 w-16'></div></div><div class='skeleton h-6 w-16 rounded-full'></div></div><div class='skeleton h-8 w-36 rounded-lg'></div><div class='grid grid-cols-3 gap-2'><div class='skeleton h-8 rounded'></div><div class='skeleton h-8 rounded'></div><div class='skeleton h-8 rounded'></div></div><div class='skeleton h-11 w-full rounded-lg'></div>";
+      return el;
+    }
+
+    function upgradeCard(sym,skelEl) { var c=buildCard(sym); skelEl.parentNode.replaceChild(c,skelEl); }
+
+    function renderGrid() {
+      var grid=document.getElementById("grid"); grid.innerHTML="";
+      var i=0;
+      [...watched].forEach(function(sym){
+        var el=coinData[sym]?buildCard(sym):buildSkeleton(sym);
+        el.style.animationDelay=(i*50)+"ms"; grid.appendChild(el); i++;
+      });
+    }
+
+    function buildTickerItems() {
+      return [...watched].map(function(sym){
+        var meta=getMeta(sym),d=coinData[sym],isP=d?d.change>=0:true;
+        return "<span class='flex items-center gap-2 flex-shrink-0 px-3.5 py-1.5 rounded-full border border-white/[.06] bg-white/[.03]'>"+
+          "<span style='color:"+meta.color+";font-size:13px;'>"+meta.emoji+"</span>"+
+          "<span class='font-semibold text-slate-300 text-xs'>"+meta.ticker+"</span>"+
+          "<span class='font-mono text-xs text-slate-100 tabular-nums' data-tp='"+sym+"'>"+(d?fmtPrice(d.price):"--")+"</span>"+
+          "<span class='text-[11px] font-semibold tabular-nums "+(isP?"text-emerald-400":"text-red-400")+"' data-tc='"+sym+"'>"+(d?fmtPct(d.change):"")+"</span>"+
+          "</span>";
+      }).join("<span class='text-slate-800 flex-shrink-0 text-xs px-1'>|</span>");
+    }
+
+    function rebuildTickerStrip() {
+      var track=document.getElementById("tickerTrack"); if(!track) return;
+      var items=buildTickerItems();
+      track.innerHTML=items+"<span class='flex-shrink-0 w-10'></span>"+items;
+      track.style.animationDuration=Math.max(30,watched.size*6)+"s";
+    }
+
+    function updateTickerItem(sym) {
+      var d=coinData[sym]; if(!d) return;
+      var isP=d.change>=0;
+      document.querySelectorAll("[data-tp='"+sym+"']").forEach(function(el){el.textContent=fmtPrice(d.price);});
+      document.querySelectorAll("[data-tc='"+sym+"']").forEach(function(el){el.textContent=fmtPct(d.change);el.className="text-[11px] font-semibold tabular-nums "+(isP?"text-emerald-400":"text-red-400");});
+    }
+
+    function updateSummaryBar() {
+      document.getElementById("summaryCoins").textContent=watched.size+" assets live";
+      var entries=[...watched].filter(function(s){return !!coinData[s];}).map(function(s){return{sym:s,chg:coinData[s].change};});
+      if(!entries.length) return;
+      entries.sort(function(a,b){return b.chg-a.chg;});
+      var best=entries[0],worst=entries[entries.length-1];
+      document.getElementById("summaryBest").textContent="▲ "+getMeta(best.sym).ticker+" "+fmtPct(best.chg);
+      document.getElementById("summaryWorst").textContent="▼ "+getMeta(worst.sym).ticker+" "+fmtPct(worst.chg);
+    }
+
+    function setStatusUI() {
+      var el=document.getElementById("wsStatus"); if(!el) return;
+      var cfg={
+        connected:{cls:"border-emerald-500/30 bg-emerald-500/10 text-emerald-400",dot:"bg-emerald-400 live-dot",label:"Connected"},
+        connecting:{cls:"border-yellow-500/30 bg-yellow-500/10 text-yellow-400",dot:"bg-yellow-400",label:"Connecting"},
+        disconnected:{cls:"border-red-500/30 bg-red-500/10 text-red-400",dot:"bg-red-400",label:"Offline"}
+      }[wsStatus]||{cls:"border-red-500/30 bg-red-500/10 text-red-400",dot:"bg-red-400",label:"Error"};
+      el.className="flex items-center gap-2 px-2.5 py-1.5 rounded-full border text-xs font-semibold transition-all duration-500 "+cfg.cls;
+      el.innerHTML="<span class='w-2 h-2 rounded-full flex-shrink-0 "+cfg.dot+"'></span><span class='hidden sm:inline'>"+cfg.label+"</span>";
+    }
+
+    setInterval(function(){var el=document.getElementById("tpsEl");if(el)el.textContent=tickCount+"/s";tickCount=0;},1000);
+
+    window.removeCoin=function(sym){
+      if(!watched.has(sym)) return;
+      watched.delete(sym); saveWatched(); delete coinData[sym]; unsubscribeSym(sym);
+      var card=document.getElementById("card-"+sym)||document.getElementById("skel-"+sym);
+      if(card){card.style.transition="opacity .3s ease, transform .3s ease";card.style.opacity="0";card.style.transform="scale(.93)";setTimeout(function(){card.remove();},320);}
+      rebuildTickerStrip(); updateSummaryBar();
+      showToast("Removed "+getMeta(sym).ticker+" from watchlist","success");
+    };
+
+    function addCoin(sym) {
+      sym=sym.trim().toUpperCase();
+      if(!sym.endsWith("USDT")) sym+="USDT";
+      if(watched.has(sym)){showToast(getMeta(sym).ticker+" is already in your watchlist","error");closeDropdown();return;}
+      watched.add(sym); saveWatched();
+      var grid=document.getElementById("grid");
+      var skel=buildSkeleton(sym); grid.appendChild(skel);
+      skel.scrollIntoView({behavior:"smooth",block:"nearest"});
+      subscribeSym(sym);
+      Promise.all([
+        fetch(REST+"/ticker/24hr?symbol="+sym).then(function(r){return r.json();}),
+        fetch(REST+"/klines?symbol="+sym+"&interval=5m&limit=24").then(function(r){return r.json();})
+      ]).then(function(res){
+        var t=res[0],kl=res[1];
+        if(t.code) throw new Error(t.msg||"Invalid");
+        coinData[sym]={price:parseFloat(t.lastPrice),change:parseFloat(t.priceChangePercent),high:parseFloat(t.highPrice),low:parseFloat(t.lowPrice),vol:parseFloat(t.quoteVolume),history:Array.isArray(kl)?kl.map(function(k){return parseFloat(k[4]);}):[], direction:0};
+        var sk=document.getElementById("skel-"+sym); if(sk) upgradeCard(sym,sk);
+        rebuildTickerStrip(); updateSummaryBar();
+        showToast("Added "+getMeta(sym).ticker+" to watchlist","success");
+      }).catch(function(){
+        showToast("Could not find "+sym+" on Binance","error");
+        watched.delete(sym); saveWatched(); unsubscribeSym(sym);
+        var sk=document.getElementById("skel-"+sym);
+        if(sk){sk.style.opacity="0";setTimeout(function(){sk.remove();},300);}
+      });
+      closeDropdown(); document.getElementById("searchInput").value="";
+    }
+
+    async function loadAllPairs(){
+      if(allPairs!==null) return; allPairs=[];
+      try{var res=await fetch(REST+"/ticker/price");var data=await res.json();allPairs=data.filter(function(t){return t.symbol.endsWith("USDT");}).map(function(t){return t.symbol;}).sort();}catch(e){allPairs=null;}
+    }
+
+    function filterPairs(q){
+      if(!allPairs||!q) return [];
+      var qu=q.toUpperCase().replace("USDT","").trim(); if(!qu) return [];
+      var exact=[],starts=[],contains=[];
+      allPairs.forEach(function(s){var t=s.replace("USDT","");if(t===qu)exact.push(s);else if(t.startsWith(qu))starts.push(s);else if(t.includes(qu))contains.push(s);});
+      return exact.concat(starts,contains).slice(0,10);
+    }
+
+    function renderDropdown(results){
+      var dc=document.getElementById("dropdownContent");
+      if(!results.length){closeDropdown();return;}
+      dc.innerHTML=results.map(function(sym){
+        var meta=getMeta(sym),d=coinData[sym],added=watched.has(sym);
+        return "<div class='dropdown-item flex items-center gap-3 px-4 py-2.5 cursor-pointer rounded-xl mx-1 "+(added?"opacity-40 pointer-events-none":"")+"' onclick='window._ddSelect(\""+sym+"\")'>" +
+          "<span style='color:"+meta.color+";font-size:17px;width:26px;text-align:center;'>"+meta.emoji+"</span>"+
+          "<div class='flex flex-col min-w-0 flex-1'><span class='text-sm font-semibold text-slate-200'>"+meta.name+"</span><span class='text-xs font-mono text-slate-500'>"+sym+"</span></div>"+
+          (d?"<span class='font-mono text-sm text-slate-300 tabular-nums flex-shrink-0'>"+fmtPrice(d.price)+"</span>":"")+
+          "<span class='text-[11px] flex-shrink-0 font-semibold "+(added?"text-slate-500":"text-indigo-400")+"'>"+(added?"Added":"+ Add")+"</span>"+
+          "</div>";
+      }).join("");
+      document.getElementById("searchDropdown").classList.remove("hidden");
+    }
+
+    function closeDropdown(){document.getElementById("searchDropdown").classList.add("hidden");document.getElementById("dropdownContent").innerHTML="";}
+    window._ddSelect=function(sym){addCoin(sym);};
+
+    async function fetchInitialData(){
+      var syms=[...watched];
+      var param=encodeURIComponent(JSON.stringify(syms));
+      try{
+        var res=await fetch(REST+"/ticker/24hr?symbols="+param+"&type=FULL");
+        var tickers=await res.json();
+        tickers.forEach(function(t){coinData[t.symbol]={price:parseFloat(t.lastPrice),change:parseFloat(t.priceChangePercent),high:parseFloat(t.highPrice),low:parseFloat(t.lowPrice),vol:parseFloat(t.quoteVolume),history:[parseFloat(t.lastPrice)],direction:0};});
+        await Promise.all(syms.map(async function(sym){
+          try{var kr=await fetch(REST+"/klines?symbol="+sym+"&interval=5m&limit=24");var kl=await kr.json();if(coinData[sym]&&Array.isArray(kl))coinData[sym].history=kl.map(function(k){return parseFloat(k[4]);});}catch(e){}
+        }));
+      }catch(e){console.error("Init fetch error:",e);}
+      renderGrid(); rebuildTickerStrip(); updateSummaryBar();
+    }
+
+    function init(){
+      var inp=document.getElementById("searchInput");
+      var ddEl=document.getElementById("searchDropdown");
+      inp.addEventListener("focus",function(){loadAllPairs();});
+      inp.addEventListener("input",function(){
+        clearTimeout(searchTimer);
+        var q=this.value.trim();
+        if(!q){closeDropdown();return;}
+        searchTimer=setTimeout(function(){renderDropdown(filterPairs(q));},150);
+      });
+      inp.addEventListener("keydown",function(e){
+        if(e.key==="Escape"){closeDropdown();inp.blur();}
+        if(e.key==="Enter"){var q=inp.value.trim();if(q)addCoin(q);inp.value="";closeDropdown();}
+      });
+      document.addEventListener("click",function(e){if(!ddEl.contains(e.target)&&e.target!==inp)closeDropdown();});
+      fetchInitialData().then(function(){connect();});
+    }
+
+    if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",init);}else{init();}
+  })();
+  </script>
+</body>
+</html>
