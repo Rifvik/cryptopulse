@@ -1,4 +1,8 @@
-﻿* text=auto
+* text=auto
 *.html text eol=lf
 *.md   text eol=lf
 *.json text eol=lf
+
+# Tell GitHub Linguist to classify this repo as JavaScript
+# (the app is ~80% JS — WebSocket engine, search, real-time rendering)
+*.html linguist-language=JavaScript
